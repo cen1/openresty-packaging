@@ -54,6 +54,16 @@ RUN mkdir /luajit2-test-suite \
         -C /luajit2-test-suite
 WORKDIR /luajit2-test-suite
 
+# The ffi_include_* tests run system headers through "cc -E" and give the result
+# to ffi.cdef, whose parser knows C99-era C. GCC 15 (resolute) defaults to C23,
+# where <stddef.h> declares nullptr_t with __typeof__(nullptr): preprocess as
+# C17, as older GCCs do by default.
+RUN sed -i 's/"cc -E -P /"cc -std=gnu17 -E -P /' \
+        test/common/ffi_util.inc test/sysdep/ffi_include_std.lua \
+    && test "$(grep -c 'cc -std=gnu17 -E -P' \
+        test/common/ffi_util.inc test/sysdep/ffi_include_std.lua \
+        | grep -c ':1$')" -eq 2
+
 # ffi_include_std.lua runs the system headers through cpp and gives the result
 # to ffi.cdef. On arm64 since glibc 2.38, <math.h> declares the vector math
 # functions with GCC's NEON types (__Float32x4_t), which the LuaJIT FFI C parser

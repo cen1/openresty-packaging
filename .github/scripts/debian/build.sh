@@ -2,7 +2,13 @@
 # Shared package build instructions for each Debian/Ubuntu matrix job.
 set -euo pipefail
 distro=$1
+# Both are relative to the workspace (the starting directory) in CI: resolve
+# them before changing directory.
 OUTPUT=$(realpath -m "$OUTPUT")
+if [ -n "${CCACHE_DIR:-}" ]; then
+    CCACHE_DIR=$(realpath -m "$CCACHE_DIR")
+    export CCACHE_DIR
+fi
 # shellcheck source=/dev/null
 . /etc/os-release
 test "$VERSION_CODENAME" = "$distro"
@@ -17,11 +23,9 @@ apt-get install -y --no-install-recommends build-essential debhelper devscripts 
 # workflow uses to switch LTO off.
 DEBUILD="${DEBUILD:-debuild} --preserve-envvar=DEB_BUILD_MAINT_OPTIONS"
 # With CCACHE_DIR set, every compiler call goes through ccache, whose cache the
-# workflow keeps between runs. Relative to the workspace, like OUTPUT.
+# workflow keeps between runs.
 if [ -n "${CCACHE_DIR:-}" ]; then
     apt-get install -y --no-install-recommends ccache
-    CCACHE_DIR=$(realpath -m "$CCACHE_DIR")
-    export CCACHE_DIR
     DEBUILD="$DEBUILD --prepend-path=/usr/lib/ccache \
 --preserve-envvar=CCACHE_DIR --preserve-envvar=CCACHE_MAXSIZE"
     ccache --zero-stats
