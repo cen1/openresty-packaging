@@ -33,6 +33,13 @@ jobs:
   # workflow instead of being three matrix jobs here.
   pipeline:
     name: ${{ matrix.os.distro }} (${{ matrix.platform.arch }})
+    # A pull request from a ci/ branch of this repository already gets the push
+    # run; skip its pull_request run instead of building everything twice.
+    # Pull requests from forks still run here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !startsWith(github.head_ref, 'ci/')
     strategy:
       fail-fast: false
       matrix:
