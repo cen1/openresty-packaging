@@ -1,0 +1,72 @@
+#!/usr/bin/make -f
+DPKG_EXPORT_BUILDFLAGS = 1
+include /usr/share/dpkg/default.mk
+
+export NO_PKG_MANGLE=1
+export QA_RPATHS=$[ 0x0002 ]
+export NJBS = `nproc`
+
+DESTDIR = $(CURDIR)/debian/tmp
+
+%:
+	dh $@ --parallel --with autotools-dev,systemd
+
+override_dh_auto_configure:
+	./configure \
+	  --with-cc-opt="-DNGX_LUA_ABORT_AT_PANIC" \
+	  --with-pcre-jit \
+	  --without-http_rds_json_module \
+	  --without-http_rds_csv_module \
+	  --without-lua_rds_parser \
+	  --with-stream \
+	  --with-stream_ssl_module \
+	  --with-stream_ssl_preread_module \
+	  --with-http_v2_module \
+	  --with-http_v3_module \
+	  --without-mail_pop3_module \
+	  --without-mail_imap_module \
+	  --without-mail_smtp_module \
+	  --with-http_stub_status_module \
+	  --with-http_realip_module \
+	  --with-http_addition_module \
+	  --with-http_auth_request_module \
+	  --with-http_secure_link_module \
+	  --with-http_random_index_module \
+	  --with-http_gzip_static_module \
+	  --with-http_sub_module \
+	  --with-http_dav_module \
+	  --with-http_flv_module \
+	  --with-http_mp4_module \
+          --with-http_slice_module \
+	  --with-http_gunzip_module \
+	  --with-threads \
+	  --with-compat \
+	  --with-luajit-xcflags='-DLUAJIT_NUMMODE=2 -DLUAJIT_ENABLE_LUA52COMPAT' \
+	  -j$(NJBS)
+
+override_dh_usrlocal:
+
+# One binary package: install into debian/tmp anyway, so that
+# openresty-distro.install picks the server out of everything make install puts
+# there (resty, opm and restydoc are left out).
+override_dh_auto_install:
+	dh_auto_install --destdir=$(DESTDIR)
+	rm -rf $(DESTDIR)/usr/local/openresty/luajit/share/man
+	rm -rf $(DESTDIR)/usr/local/openresty/luajit/lib/libluajit-5.1.a
+	mkdir -p $(DESTDIR)/usr/bin
+	cd $(DESTDIR)/usr/bin
+	cd $(CURDIR)
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+# The service keeps the openresty name, so the package is a drop-in
+# replacement for openresty. It ships no SysV init script.
+override_dh_systemd_enable:
+	dh_systemd_enable --name=openresty
+
+# Like openresty's init script: do not stop the server for an upgrade, restart
+# it afterwards.
+override_dh_systemd_start:
+	dh_systemd_start --name=openresty --restart-after-upgrade
+

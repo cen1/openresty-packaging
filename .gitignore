@@ -11,3 +11,4 @@
 *.build
 *.buildinfo
 *.changes
+/deb/dist/

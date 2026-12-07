@@ -1,0 +1,183 @@
+name: Debian and Ubuntu packages
+
+on:
+  push:
+    branches:
+      - 'ci/**'
+    paths:
+      - 'deb/**'
+      - '.github/scripts/debian/**'
+      - '.github/workflows/debian.yml'
+      - '.github/workflows/debian-pipeline.yml'
+  pull_request:
+    branches:
+      - master
+    paths:
+      - 'deb/**'
+      - '.github/scripts/debian/**'
+      - '.github/workflows/debian.yml'
+      - '.github/workflows/debian-pipeline.yml'
+  workflow_dispatch:
+    inputs:
+      lto:
+        description: Build with the releases' default link-time optimisation (slow on Ubuntu)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debian-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # One independent build -> reproducible -> integration pipeline per release
+  # and architecture (debian-pipeline.yml). A job that needs a matrix job waits
+  # for every entry of the matrix, so the stages are chained inside the called
+  # workflow instead of being three matrix jobs here.
+  pipeline:
+    name: ${{ matrix.os.distro }} (${{ matrix.platform.arch }})
+    # A pull request from a ci/ branch of this repository already gets the push
+    # run; skip its pull_request run instead of building everything twice.
+    # Pull requests from forks still run here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !startsWith(github.head_ref, 'ci/')
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - { image: 'debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0', distro: trixie }
+          - { image: 'debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e', distro: bookworm }
+          - { image: 'ubuntu:resolute@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd', distro: resolute }
+          - { image: 'ubuntu:noble@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391', distro: noble }
+          - { image: 'ubuntu:jammy@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb', distro: jammy }
+        platform:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    uses: ./.github/workflows/debian-pipeline.yml
+    with:
+      image: ${{ matrix.os.image }}
+      distro: ${{ matrix.os.distro }}
+      arch: ${{ matrix.platform.arch }}
+      runner: ${{ matrix.platform.runner }}
+      lto: ${{ inputs.lto == true }}
+
+  # OpenResty built against Debian's own OpenSSL, PCRE2 and zlib instead of
+  # OpenResty's builds of them (deb/openresty-distro): only the core server,
+  distro-libs:
+    name: trixie with Debian's libraries (${{ matrix.platform.arch }}) / Build
+    if: &skip-duplicate-pr >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !startsWith(github.head_ref, 'ci/')
+    strategy: &distro-libs-strategy
+      fail-fast: false
+      matrix:
+        platform:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.platform.runner }}
+    container:
+      image: &trixie-image 'debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0'
+      options: --init
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 60
+    env:
+      OUTPUT: debian-packages
+      BUILD_STEPS: openresty-distro
+      CCACHE_DIR: ccache
+      CCACHE_MAXSIZE: 300M
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ccache
+          key: &distro-libs-ccache-key ccache-trixie-distro-libs-${{ matrix.platform.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-trixie-distro-libs-${{ matrix.platform.arch }}-
+
+      - name: Build packages
+        run: .github/scripts/debian/build.sh trixie
+
+      - name: Save compiler cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ccache
+          key: *distro-libs-ccache-key
+
+      - name: Upload packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openresty-distro-trixie-${{ matrix.platform.arch }}
+          path: |
+            debian-packages/*.deb
+            debian-packages/*.dsc
+            debian-packages/*.tar.*
+            debian-packages/*.changes
+            debian-packages/*.buildinfo
+            debian-packages/build-packages.txt
+            debian-packages/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload build logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-logs-distro-trixie-${{ matrix.platform.arch }}
+          path: debian-packages/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The same tests as the pipelines' Test jobs, on the distro-libs variant of
+  # the runtime image (see Dockerfile.runtime and integration.sh).
+  distro-libs-test:
+    name: trixie with Debian's libraries (${{ matrix.platform.arch }}) / Test
+    needs: distro-libs
+    if: *skip-duplicate-pr
+    strategy: *distro-libs-strategy
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 30
+    env:
+      IMAGE: *trixie-image
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Download packages
+        id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: openresty-distro-trixie-${{ matrix.platform.arch }}
+          path: debian-packages
+
+      - name: Build and boot OpenResty runtime
+        id: runtime
+        run: .github/scripts/debian/runtime-container.sh "$IMAGE" debian-packages distro-libs
+
+      - name: Run integration tests
+        run: docker exec openresty-runtime integration.sh trixie
+
+      - name: Show service journal
+        if: ${{ failure() && steps.runtime.outcome != 'skipped' }}
+        run: docker exec openresty-runtime journalctl --no-pager -u openresty || true
+
+      # Runs even if the integration tests failed, so both results are reported.
+      - name: Run LuaJIT test suite
+        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
+        run: .github/scripts/debian/luajit-tests.sh "$IMAGE" debian-packages distro-libs

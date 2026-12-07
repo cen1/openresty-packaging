@@ -1,3 +1,9 @@
+openresty-openssl3 (3.5.10-2~[% distro %]1) [% distro %]; urgency=medium
+
+  * Declare the ccache build dependency used by debian/rules.
+
+ -- OpenResty Admin <admin@openresty.com>  Mon, 07 Dec 2026 18:00:00 +0000
+
 openresty-openssl3 (3.5.10-1~[% distro %]1) [% distro %]; urgency=high
 
   * upgraded OpenResty to 3.5.10.

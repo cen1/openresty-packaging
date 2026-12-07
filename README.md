@@ -131,16 +131,16 @@ sudo yum install redhat-rpm-config
 Ubuntu/Debian
 --------------
 
-For Ubuntu 14.04+ and Debian 7.x+:
+For Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13:
 
 ```bash
-sudo apt-get install libtemplate-perl dh-systemd systemtap-sdt-dev perl gnupg curl make build-essential dh-make bzr-builddeb
+sudo apt-get install libtemplate-perl lsb-release build-essential debhelper devscripts wget
 
 cd /path/to/openresty-packaging/deb/
-make zlib-build
-make pcre-build
-make openssl-build
-make openssl-debug-build
+make openresty-zlib-build
+make openresty-pcre2-build
+make openresty-openssl3-build
+make openresty-openssl3-debug-build
 make openresty-build
 make openresty-debug-build
 make openresty-valgrind-build
@@ -148,19 +148,19 @@ make lemplate-build
 make test-nginx-build
 ```
 
-Or to build everything from scratch, just run
+Each step needs the packages built by the earlier steps to be installed.
+To build everything:
 
 ```bash
 make build
 ```
+Outputs to `deb/dist`.
 
-On Debian 7.x wheezy, you'll also need to enable the `wheezy-backports` apt source.
-
-To generate degian source packages for uploading to Launchpad PPA servers, one can add the `OPTS=-S` argument, as in
+To generate debian source packages for uploading to Launchpad PPA servers, one can add the `OPTS=-S` argument, as in
 
 ```bash
 make zlib-build OPTS=-S
-make pcre-build OPTS=-S
+make openresty-pcre2-build OPTS=-S
 ```
 
 It is also possible to generate debian source packages for any other Ubuntu or Debian codenames. For example:

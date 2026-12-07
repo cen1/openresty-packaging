@@ -7,7 +7,7 @@ openresty-openssl3-asan-download:
 	rm -rf openresty-openssl3-asan_$(SSL3_VER)
 	mkdir -p openresty-openssl3-asan_$(SSL3_VER)
 	tar -xf openssl-$(SSL3_VER).tar.gz --strip-components=1 -C openresty-openssl3-asan_$(SSL3_VER)
-	tar -czf openresty-openssl3-asan_$(SSL3_VER).orig.tar.gz openresty-openssl3-asan_$(SSL3_VER)
+	$(call orig-tarball,openresty-openssl3-asan,openresty-openssl3-asan_$(SSL3_VER))
 
 openresty-openssl3-asan-clean:
 	-cd openresty-openssl3-asan && debclean
@@ -19,11 +19,11 @@ openresty-openssl3-asan-clean:
 #sudo apt-get -y -q install --only-upgrade libtemplate-perl debhelper devscripts dh-systemd
 .PHONY: openresty-openssl3-asan-build
 openresty-openssl3-asan-build: openresty-openssl3-asan-clean openresty-openssl3-asan-download
-	sudo apt-get -y -q install gcc make perl openresty-zlib-dev
-	sudo apt-get -y -q install --only-upgrade gcc make perl openresty-zlib-dev
+	sudo apt-get -y -q install gcc make perl ccache openresty-zlib-dev
+	sudo apt-get -y -q install --only-upgrade gcc make perl ccache openresty-zlib-dev
 	rm -f *.deb *.debian.tar.xz *.dsc *.changes
 	tar xf openresty-openssl3-asan_$(SSL3_VER).orig.tar.gz --strip-components=1 -C openresty-openssl3-asan
 	cd openresty-openssl3-asan \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian $(OPTS) -j$(JOBS)
 	#if [ -f ./upload ]; then ./upload || exit 1; fi

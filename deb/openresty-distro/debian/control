@@ -1,0 +1,34 @@
+Source: openresty-distro
+Section: httpd
+Priority: optional
+Maintainer: OpenResty Admin <admin@openresty.com>
+Build-Depends: debhelper (>= 9), autotools-dev, systemtap-sdt-dev,
+ libssl-dev (>= 3.0), libpcre2-dev, zlib1g-dev,
+ perl, libfile-temp-perl
+Standards-Version: 3.9.8
+Homepage: https://openresty.org/
+
+Package: openresty-distro
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: openresty-resty, openresty-opm
+Provides: openresty (= ${binary:Version})
+Conflicts: openresty
+Replaces: openresty
+Description: core server of OpenResty, built with the distribution's libraries
+ This package contains the core server for OpenResty, like the openresty
+ package, but linked against the distribution's OpenSSL, PCRE2 and zlib
+ instead of OpenResty's openresty-openssl3, openresty-pcre2 and openresty-zlib
+ builds. It installs to the same place and replaces the openresty package.
+ .
+ The distribution's OpenSSL lacks OpenResty's asynchronous session lookup
+ patch: ssl_session_fetch_by_lua* works, but cannot yield (no cosockets or
+ ngx.sleep), so resuming sessions from a remote cache does not work. The
+ distribution's PCRE2 also rejects some character classes that
+ openresty-pcre2 accepts, such as a hyphen after \w or \d in a class.
+ .
+ OpenResty is a full-fledged web platform by integrating the standard Nginx
+ core, LuaJIT, many carefully written Lua libraries, lots of high quality
+ 3rd-party Nginx modules, and most of their external dependencies. It is
+ designed to help developers easily build scalable web applications, web
+ services, and dynamic web gateways.

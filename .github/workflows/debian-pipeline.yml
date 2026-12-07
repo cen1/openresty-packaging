@@ -1,0 +1,192 @@
+name: Debian and Ubuntu package pipeline
+
+# Build, reproducibility check and integration tests for one release and
+# architecture. debian.yml calls this once per matrix entry, so each pipeline
+# moves on as soon as its own build is done instead of waiting for the others.
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Pinned base image, e.g. debian:trixie-slim@sha256:...
+        required: true
+        type: string
+      distro:
+        description: Release codename, e.g. trixie
+        required: true
+        type: string
+      arch:
+        description: Debian architecture the runner builds, e.g. amd64
+        required: true
+        type: string
+      runner:
+        description: Runner label for that architecture
+        required: true
+        type: string
+      lto:
+        description: Build with the release's default link-time optimisation
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # Ubuntu's default build flags add -flto=auto -ffat-lto-objects, which makes
+  # its builds several times slower than Debian's. CI builds without LTO unless
+  # a manual run asks for it. The build and the rebuild must use the same
+  # flags. debuild is told to keep this variable (build.sh).
+  DEB_BUILD_MAINT_OPTIONS: ${{ !inputs.lto && 'optimize=-lto' || '' }}
+
+jobs:
+  packages:
+    name: Build
+    runs-on: ${{ inputs.runner }}
+    # Also used by the reproducible job.
+    container: &build-container
+      image: ${{ inputs.image }}
+      options: --init
+    defaults: &build-defaults
+      run:
+        shell: bash
+    timeout-minutes: 150
+    env:
+      # Relative to the workspace, so it resolves the same inside the job container
+      # for the scripts and for the artifact actions.
+      OUTPUT: debian-packages
+      # ccache's cache, kept between runs. Only this build uses it: the
+      # reproducible rebuild compiles everything again.
+      CCACHE_DIR: ccache
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ccache
+          key: &ccache-key ccache-${{ inputs.distro }}-${{ inputs.arch }}-lto-${{ inputs.lto }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ inputs.distro }}-${{ inputs.arch }}-lto-${{ inputs.lto }}-
+
+      - name: Build packages
+        run: .github/scripts/debian/build.sh "${{ inputs.distro }}"
+
+      # Saved even if the build failed, so the next run reuses what compiled.
+      - name: Save compiler cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ccache
+          key: *ccache-key
+
+      - name: Verify package architectures
+        env:
+          EXPECTED_ARCH: ${{ inputs.arch }}
+        run: |
+          for package in "$OUTPUT"/*.deb; do
+            arch=$(dpkg-deb --field "$package" Architecture)
+            case "$arch" in
+              "$EXPECTED_ARCH"|all) ;;
+              *) echo "Unexpected architecture $arch in $package" >&2; exit 1 ;;
+            esac
+          done
+
+      - name: Upload packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openresty-${{ inputs.distro }}-${{ inputs.arch }}
+          path: |
+            debian-packages/*.deb
+            debian-packages/*.dsc
+            debian-packages/*.tar.*
+            debian-packages/*.changes
+            debian-packages/*.buildinfo
+            debian-packages/build-packages.txt
+            debian-packages/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload build logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-logs-${{ inputs.distro }}-${{ inputs.arch }}
+          path: debian-packages/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Rebuilds the packages and checks they are identical to the original build;
+  # diffoscope explains any difference.
+  reproducible:
+    name: Reproducible
+    needs: packages
+    runs-on: ${{ inputs.runner }}
+    container: *build-container
+    defaults: *build-defaults
+    timeout-minutes: 150
+    env:
+      OUTPUT: rebuild-packages
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Download original packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: openresty-${{ inputs.distro }}-${{ inputs.arch }}
+          path: debian-packages
+
+      - name: Rebuild and compare
+        run: .github/scripts/debian/reproducible.sh "${{ inputs.distro }}" debian-packages
+
+      - name: Upload diffoscope reports and rebuild log
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reproducible-${{ inputs.distro }}-${{ inputs.arch }}
+          path: |
+            rebuild-packages/diffoscope/
+            rebuild-packages/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Builds an OpenResty runtime image from the packages on a clean base image
+  # that has none of the build dependencies, boots it with systemd and runs the
+  # integration tests inside it. Runs only once this build has been verified
+  # reproducible.
+  integration:
+    name: Test
+    needs: reproducible
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Download packages
+        id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: openresty-${{ inputs.distro }}-${{ inputs.arch }}
+          path: debian-packages
+
+      - name: Build and boot OpenResty runtime
+        id: runtime
+        run: .github/scripts/debian/runtime-container.sh "${{ inputs.image }}" debian-packages
+
+      - name: Run integration tests
+        run: docker exec openresty-runtime integration.sh "${{ inputs.distro }}"
+
+      - name: Show service journal
+        if: ${{ failure() && steps.runtime.outcome != 'skipped' }}
+        run: docker exec openresty-runtime journalctl --no-pager -u openresty || true
+
+      # Runs even if the integration tests failed, so both results are reported.
+      - name: Run LuaJIT test suite
+        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
+        run: .github/scripts/debian/luajit-tests.sh "${{ inputs.image }}" debian-packages

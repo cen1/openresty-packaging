@@ -9,7 +9,7 @@ openresty-pcre2-asan-download:
 	rm -rf openresty-pcre2_$(OPENRESTY_SAAS_PCRE2_VER)
 	mkdir -p openresty-pcre2-asan_$(OPENRESTY_SAAS_PCRE2_VER)
 	tar -xf pcre2-$(OPENRESTY_SAAS_PCRE2_VER).tar.gz --strip-components=1 -C openresty-pcre2-asan_$(OPENRESTY_SAAS_PCRE2_VER)
-	tar -czf openresty-pcre2-asan_$(OPENRESTY_SAAS_PCRE2_VER).orig.tar.gz openresty-pcre2-asan_$(OPENRESTY_SAAS_PCRE2_VER)
+	$(call orig-tarball,openresty-pcre2-asan,openresty-pcre2-asan_$(OPENRESTY_SAAS_PCRE2_VER))
 
 openresty-pcre2-asan-clean:
 	-cd openresty-pcre2-asan && debclean
@@ -27,5 +27,5 @@ openresty-pcre2-asan-build: openresty-pcre2-asan-clean openresty-pcre2-asan-down
 	tar xf openresty-pcre2-asan_$(OPENRESTY_SAAS_PCRE2_VER).orig.tar.gz --strip-components=1 -C openresty-pcre2-asan
 	cd openresty-pcre2-asan \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian $(OPTS) -j$(JOBS)
 	#if [ -f ./upload ]; then ./upload || exit 1; fi

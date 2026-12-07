@@ -1,0 +1,82 @@
+# OpenResty runtime for the package integration tests: a clean Debian or Ubuntu
+# system booting systemd, with the built runtime packages installed.
+# Build with the package directory as the "packages" context; see
+# runtime-container.sh. The luajit-tests stage adds OpenResty's LuaJIT test
+# suite on top of the same runtime.
+ARG IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM ${IMAGE} AS runtime
+ENV DEBIAN_FRONTEND=noninteractive OUTPUT=/packages
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends systemd systemd-sysv \
+    && systemctl mask getty.target console-getty.service systemd-logind.service
+COPY --from=packages . /packages/
+
+# Only the runtime packages of the variant: their dependencies must resolve
+# from the distribution archive alone. main is openresty with OpenResty's own
+# zlib, PCRE2 and OpenSSL; distro-libs is openresty-distro, the server linked
+# against the distribution's. integration.sh reads the variant from the image.
+ARG VARIANT=main
+ENV OPENRESTY_VARIANT=${VARIANT}
+RUN cd /packages \
+    && case "$VARIANT" in \
+        main) set -- ./openresty_*.deb ./openresty-resty_*.deb \
+            ./openresty-opm_*.deb ./openresty-restydoc_*.deb \
+            ./openresty-zlib_*.deb ./openresty-pcre2_*.deb \
+            ./openresty-openssl3_*.deb ;; \
+        distro-libs) set -- ./openresty-distro_*.deb ;; \
+        *) echo "unknown variant: $VARIANT" >&2; exit 1 ;; \
+    esac \
+    && apt-get install -y --no-install-recommends "$@"
+
+# From here on, let maintainer scripts start and stop services as on a real
+# system (the tests reinstall, remove and purge the packages).
+RUN rm -f /usr/sbin/policy-rc.d
+COPY integration.sh /usr/local/bin/
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+
+# OpenResty's LuaJIT test suite (https://github.com/openresty/luajit2-test-suite)
+# run against the packaged LuaJIT. Its FFI tests compile C helpers and parse
+# system headers, hence the compilers and -dev packages.
+FROM runtime AS luajit-tests
+# Bump the revision and the archive checksum together.
+ARG LUAJIT_TEST_SUITE_REV=516bdcaeb2b301fe7a706094a6cfd46ca86afde2
+ARG LUAJIT_TEST_SUITE_SHA256=e9b30199f42a533e42a7fb89a8fcc119fe126b75c0590c12fcd0a054e023fadc
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc g++ libc6-dev make \
+        pkg-config perl libgtk2.0-dev libmpfr-dev libmpc-dev libsqlite3-dev \
+        libncurses-dev zlib1g-dev
+ADD --checksum=sha256:${LUAJIT_TEST_SUITE_SHA256} \
+    https://github.com/openresty/luajit2-test-suite/archive/${LUAJIT_TEST_SUITE_REV}.tar.gz \
+    /tmp/luajit2-test-suite.tar.gz
+RUN mkdir /luajit2-test-suite \
+    && tar xzf /tmp/luajit2-test-suite.tar.gz --strip-components=1 \
+        -C /luajit2-test-suite
+WORKDIR /luajit2-test-suite
+
+# The ffi_include_* tests run system headers through "cc -E" and give the result
+# to ffi.cdef, whose parser knows C99-era C. GCC 15 (resolute) defaults to C23,
+# where <stddef.h> declares nullptr_t with __typeof__(nullptr): preprocess as
+# C17, as older GCCs do by default.
+RUN sed -i 's/"cc -E -P /"cc -std=gnu17 -E -P /' \
+        test/common/ffi_util.inc test/sysdep/ffi_include_std.lua \
+    && test "$(grep -c 'cc -std=gnu17 -E -P' \
+        test/common/ffi_util.inc test/sysdep/ffi_include_std.lua \
+        | grep -c ':1$')" -eq 2
+
+# ffi_include_std.lua runs the system headers through cpp and gives the result
+# to ffi.cdef. On arm64 since glibc 2.38, <math.h> declares the vector math
+# functions with GCC's NEON types (__Float32x4_t), which the LuaJIT FFI C parser
+# does not know, so the test fails there whatever the package. Skip it only
+# where the headers use those types.
+RUN if grep -rqs __Float32x4_t /usr/include; then \
+        echo "Skipping test/sysdep/ffi_include_std.lua: headers use NEON types"; \
+        rm test/sysdep/ffi_include_std.lua; \
+    fi
+
+# OpenResty always builds LuaJIT with LUAJIT_ENABLE_LUA52COMPAT; LUA52 makes the
+# suite expect that behaviour.
+ENV LUA52=1
+
+# Sequential: the suite's -j mode can skip or repeat tests.
+CMD ["./run-tests", "/usr/local/openresty/luajit"]
