@@ -68,7 +68,8 @@ clean: zlib-clean pcre-clean openssl-clean openssl-debug-clean \
 		openresty-openssl111-asan-clean openresty-asan-clean \
 		openresty-pcre2-asan-clean \
 		openresty-pcre2-clean openresty-openssl3-clean \
-		openresty-openssl3-asan-clean openresty-openssl3-debug-clean
+		openresty-openssl3-asan-clean openresty-openssl3-debug-clean \
+		openresty-distro-clean
 	-rm -f *.gz *.bz2 *.xz *.zip
 
 .PHONY: zlib-download

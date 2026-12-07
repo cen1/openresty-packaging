@@ -11,12 +11,22 @@ RUN apt-get update \
     && systemctl mask getty.target console-getty.service systemd-logind.service
 COPY --from=packages . /packages/
 
-# Only the runtime packages: their dependencies must resolve from the
-# distribution archive alone.
-RUN cd /packages && apt-get install -y --no-install-recommends \
-        ./openresty_*.deb ./openresty-resty_*.deb ./openresty-opm_*.deb \
-        ./openresty-restydoc_*.deb ./openresty-zlib_*.deb \
-        ./openresty-pcre2_*.deb ./openresty-openssl3_*.deb
+# Only the runtime packages of the variant: their dependencies must resolve
+# from the distribution archive alone. main is openresty with OpenResty's own
+# zlib, PCRE2 and OpenSSL; distro-libs is openresty-distro, the server linked
+# against the distribution's. integration.sh reads the variant from the image.
+ARG VARIANT=main
+ENV OPENRESTY_VARIANT=${VARIANT}
+RUN cd /packages \
+    && case "$VARIANT" in \
+        main) set -- ./openresty_*.deb ./openresty-resty_*.deb \
+            ./openresty-opm_*.deb ./openresty-restydoc_*.deb \
+            ./openresty-zlib_*.deb ./openresty-pcre2_*.deb \
+            ./openresty-openssl3_*.deb ;; \
+        distro-libs) set -- ./openresty-distro_*.deb ;; \
+        *) echo "unknown variant: $VARIANT" >&2; exit 1 ;; \
+    esac \
+    && apt-get install -y --no-install-recommends "$@"
 
 # From here on, let maintainer scripts start and stop services as on a real
 # system (the tests reinstall, remove and purge the packages).

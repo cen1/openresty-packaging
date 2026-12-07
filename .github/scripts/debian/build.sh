@@ -13,11 +13,31 @@ apt-get update
 apt-get install -y --no-install-recommends build-essential debhelper devscripts \
     libtemplate-perl lsb-release ca-certificates wget sudo
 
+# debuild clears the environment: keep DEB_BUILD_MAINT_OPTIONS, which the
+# workflow uses to switch LTO off.
+DEBUILD="${DEBUILD:-debuild} --preserve-envvar=DEB_BUILD_MAINT_OPTIONS"
+# With CCACHE_DIR set, every compiler call goes through ccache, whose cache the
+# workflow keeps between runs. Relative to the workspace, like OUTPUT.
+if [ -n "${CCACHE_DIR:-}" ]; then
+    apt-get install -y --no-install-recommends ccache
+    CCACHE_DIR=$(realpath -m "$CCACHE_DIR")
+    export CCACHE_DIR
+    DEBUILD="$DEBUILD --prepend-path=/usr/lib/ccache \
+--preserve-envvar=CCACHE_DIR --preserve-envvar=CCACHE_MAXSIZE"
+    ccache --zero-stats
+fi
+export DEBUILD
+
+# BUILD_STEPS, if set, replaces the Makefile's list of packages to build.
 echo "Building packages for $distro"
 if ! make build DIST="$OUTPUT" OPTS='-us -uc' \
+    ${BUILD_STEPS:+BUILD_STEPS="$BUILD_STEPS"} \
     > "$OUTPUT/build.log" 2>&1; then
     tail -100 "$OUTPUT/build.log"
     exit 1
+fi
+if [ -n "${CCACHE_DIR:-}" ]; then
+    ccache --show-stats
 fi
 
 # Check that the generated source packages can be unpacked independently of

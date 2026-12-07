@@ -1,0 +1,6 @@
+openresty-distro (1.31.9.1-1~[% distro %]1) [% distro %]; urgency=medium
+
+  * Initial release: OpenResty built against the distribution's OpenSSL,
+    PCRE2 and zlib instead of the openresty-* builds of them.
+
+ -- OpenResty Admin <admin@openresty.com>  Mon, 07 Dec 2026 22:00:00 +0000

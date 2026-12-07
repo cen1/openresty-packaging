@@ -22,9 +22,21 @@ on:
         description: Runner label for that architecture
         required: true
         type: string
+      lto:
+        description: Build with the release's default link-time optimisation
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+env:
+  # Ubuntu's default build flags add -flto=auto -ffat-lto-objects, which makes
+  # its builds several times slower than Debian's. CI builds without LTO unless
+  # a manual run asks for it. The build and the rebuild must use the same
+  # flags. debuild is told to keep this variable (build.sh).
+  DEB_BUILD_MAINT_OPTIONS: ${{ !inputs.lto && 'optimize=-lto' || '' }}
 
 jobs:
   packages:
@@ -42,13 +54,32 @@ jobs:
       # Relative to the workspace, so it resolves the same inside the job container
       # for the scripts and for the artifact actions.
       OUTPUT: debian-packages
+      # ccache's cache, kept between runs. Only this build uses it: the
+      # reproducible rebuild compiles everything again.
+      CCACHE_DIR: ccache
+      CCACHE_MAXSIZE: 1G
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
 
+      - name: Restore compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ccache
+          key: &ccache-key ccache-${{ inputs.distro }}-${{ inputs.arch }}-lto-${{ inputs.lto }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ inputs.distro }}-${{ inputs.arch }}-lto-${{ inputs.lto }}-
+
       - name: Build packages
         run: .github/scripts/debian/build.sh "${{ inputs.distro }}"
+
+      # Saved even if the build failed, so the next run reuses what compiled.
+      - name: Save compiler cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ccache
+          key: *ccache-key
 
       - name: Verify package architectures
         env:
@@ -88,8 +119,7 @@ jobs:
           retention-days: 14
 
   # Rebuilds the packages and checks they are identical to the original build;
-  # diffoscope explains any difference. On jammy, debuild runs 400 days in the
-  # future; the other releases' libfaketime is broken (see reproducible.sh).
+  # diffoscope explains any difference.
   reproducible:
     name: Reproducible
     needs: packages
@@ -110,7 +140,7 @@ jobs:
           name: openresty-${{ inputs.distro }}-${{ inputs.arch }}
           path: debian-packages
 
-      - name: Rebuild in the future and compare
+      - name: Rebuild and compare
         run: .github/scripts/debian/reproducible.sh "${{ inputs.distro }}" debian-packages
 
       - name: Upload diffoscope reports and rebuild log
