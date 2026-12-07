@@ -44,6 +44,16 @@ RUN mkdir /luajit2-test-suite \
         -C /luajit2-test-suite
 WORKDIR /luajit2-test-suite
 
+# ffi_include_std.lua runs the system headers through cpp and gives the result
+# to ffi.cdef. On arm64 since glibc 2.38, <math.h> declares the vector math
+# functions with GCC's NEON types (__Float32x4_t), which the LuaJIT FFI C parser
+# does not know, so the test fails there whatever the package. Skip it only
+# where the headers use those types.
+RUN if grep -rqs __Float32x4_t /usr/include; then \
+        echo "Skipping test/sysdep/ffi_include_std.lua: headers use NEON types"; \
+        rm test/sysdep/ffi_include_std.lua; \
+    fi
+
 # OpenResty always builds LuaJIT with LUAJIT_ENABLE_LUA52COMPAT; LUA52 makes the
 # suite expect that behaviour.
 ENV LUA52=1
