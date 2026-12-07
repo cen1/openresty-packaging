@@ -7,7 +7,7 @@ openresty-openssl111-asan-download:
 	rm -rf openresty-openssl111-asan_$(SSL111_VER)
 	mkdir -p openresty-openssl111-asan_$(SSL111_VER)
 	tar -xf openssl-$(SSL111_VER).tar.gz --strip-components=1 -C openresty-openssl111-asan_$(SSL111_VER)
-	tar -czf openresty-openssl111-asan_$(SSL111_VER).orig.tar.gz openresty-openssl111-asan_$(SSL111_VER)
+	$(call orig-tarball,openresty-openssl111-asan,openresty-openssl111-asan_$(SSL111_VER))
 
 openresty-openssl111-asan-clean:
 	-cd openresty-openssl111-asan && debclean
@@ -23,5 +23,5 @@ openresty-openssl111-asan-build: openresty-openssl111-asan-clean openresty-opens
 	tar xf openresty-openssl111-asan_$(SSL111_VER).orig.tar.gz --strip-components=1 -C openresty-openssl111-asan
 	cd openresty-openssl111-asan \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian $(OPTS) -j$(JOBS)
 	#if [ -f ./upload ]; then ./upload || exit 1; fi

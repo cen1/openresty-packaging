@@ -9,7 +9,7 @@ openresty-zlib-asan-download:
 	rm -rf openresty-zlib-asan_$(OPENRESTY_ZLIB_ASAN_VER)
 	mkdir -p openresty-zlib-asan_$(OPENRESTY_ZLIB_ASAN_VER)
 	tar -xf zlib-$(OPENRESTY_ZLIB_ASAN_VER).tar.gz --strip-components=1 -C openresty-zlib-asan_$(OPENRESTY_ZLIB_ASAN_VER)
-	tar -czf openresty-zlib-asan_$(OPENRESTY_ZLIB_ASAN_VER).orig.tar.gz openresty-zlib-asan_$(OPENRESTY_ZLIB_ASAN_VER)
+	$(call orig-tarball,openresty-zlib-asan,openresty-zlib-asan_$(OPENRESTY_ZLIB_ASAN_VER))
 
 openresty-zlib-asan-clean:
 	-cd openresty-zlib-asan && debclean
@@ -25,5 +25,5 @@ openresty-zlib-asan-build: openresty-zlib-asan-clean openresty-zlib-asan-downloa
 	tar xf openresty-zlib-asan_$(OPENRESTY_ZLIB_ASAN_VER).orig.tar.gz --strip-components=1 -C openresty-zlib-asan
 	cd openresty-zlib-asan \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian $(OPTS) -j$(JOBS)
 	#if [ -f ./upload ]; then ./upload || exit 1; fi

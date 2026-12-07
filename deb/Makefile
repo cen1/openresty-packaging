@@ -20,12 +20,44 @@ TEST_NGINX_VER=0.29
 OPTS=
 DISTRO:=$(shell lsb_release -c|awk '{print $$2}')
 deb_toolchain_pkgs = debhelper devscripts
+# The command that builds each package; CI wraps it to test reproducibility.
+DEBUILD ?= debuild
+
+# $(call orig-tarball,<package>,<directory>) creates <directory>.orig.tar.gz
+# reproducibly, using the SOURCE_DATE_EPOCH that dpkg-buildpackage derives for
+# the package from its changelog date. GNU tar and gzip ignore that variable, so
+# it is passed explicitly: entries are sorted and owned by root, timestamps
+# newer than it (such as that of the freshly created directory) are clamped to
+# it, and gzip stores no name or time.
+orig-tarball = SOURCE_DATE_EPOCH=$$(date -d "$$(sed -n 's/^ -- .*>  //p' \
+		$(1)/debian/changelog.tt2 | head -n 1)" +%s) \
+	&& tar --sort=name --owner=0 --group=0 --numeric-owner \
+		--mtime=@$$SOURCE_DATE_EPOCH --clamp-mtime \
+		-cf $(2).orig.tar $(2) \
+	&& gzip -nf $(2).orig.tar
+
+DIST ?= dist
+
+BUILD_STEPS = openresty-zlib:install openresty-pcre2:install \
+	openresty-openssl3:install openresty-openssl3-debug:install \
+	openresty openresty-debug openresty-valgrind \
+	liblemplate-perl libtest-nginx-perl
+
+# The targets share this directory and their outputs, so never run them in
+# parallel; JOBS sets the parallelism within each package build.
+.NOTPARALLEL:
 
 .PHONY: build
-build: zlib-build pcre-build openssl-build \
-	openssl-debug-build openresty-build openresty-debug-build \
-	openresty-valgrind-build \
-	lemplate-build test-nginx-build openresty-pcre2-build
+build:
+	mkdir -p $(DIST)
+	set -e; for step in $(BUILD_STEPS); do \
+		target=$${step%:install}; \
+		$(MAKE) $$target-build; \
+		dcmd cp ./*.changes ./*.dsc $(DIST)/; \
+		if [ "$$step" != "$$target" ]; then \
+			sudo apt-get -y -q install $$(dcmd --deb ./*.changes); \
+		fi; \
+	done
 
 .PHONY: clean
 clean: zlib-clean pcre-clean openssl-clean openssl-debug-clean \
@@ -55,13 +87,13 @@ zlib-build: | zlib-clean zlib-download
 	tar xf openresty-zlib_$(ZLIB_VER).orig.tar.gz --strip-components=1 -C openresty-zlib
 	cd openresty-zlib \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian $(OPTS) -j$(JOBS)
 	#for f in *.deb; do debsigs --sign=origin -K D5EDEB74 $$f || exit 1; done
 	if [ -f ./upload ]; then ./upload || exit 1; fi
 
 .PHONY: zlib-clean
 zlib-clean:
-	cd openresty-zlib && debclean
+	if [ -f openresty-zlib/debian/changelog ]; then cd openresty-zlib && debclean; fi
 	find openresty-zlib -maxdepth 1 ! -name 'debian' ! -name 'openresty-zlib' -print | xargs rm -rf
 	rm -f openresty-zlib*.deb
 	rm -f openresty-zlib_*.*
@@ -82,7 +114,7 @@ pcre-build: | pcre-clean pcre-download
 	tar xf openresty-pcre_$(PCRE_VER).orig.tar.bz2 --strip-components=1 -C openresty-pcre
 	cd openresty-pcre \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian $(OPTS) -j$(JOBS)
 	#for f in openresty-pcre*.deb; do debsigs --sign=origin -K D5EDEB74 $$f || exit 1; done
 	if [ -f ./upload ]; then ./upload || exit 1; fi
 
@@ -110,7 +142,7 @@ openssl-build: | openssl-clean openssl-download
 	tar xf openresty-openssl_$(SSL_VER).orig.tar.gz --strip-components=1 -C openresty-openssl
 	cd openresty-openssl \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian $(OPTS) -j$(JOBS)
 	#for f in openresty-openssl*.deb; do debsigs --sign=origin -K D5EDEB74 $$f || exit 1; done
 	if [ -f ./upload ]; then ./upload || exit 1; fi
 
@@ -127,7 +159,7 @@ openssl-debug-build: | openssl-debug-clean openssl-debug-download
 	tar xf openresty-openssl-debug_$(SSL_VER).orig.tar.gz --strip-components=1 -C openresty-openssl-debug
 	cd openresty-openssl-debug \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian -sa $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian -sa $(OPTS) -j$(JOBS)
 	#for f in openresty-openssl-debug*.deb; do debsigs --sign=origin -K D5EDEB74 $$f || exit 1; done
 	if [ -f ./upload ]; then ./upload || exit 1; fi
 
@@ -156,13 +188,13 @@ openresty-openssl111-build: openssl111-build
 
 .PHONY: openssl111-build
 openssl111-build: | openssl111-clean openssl111-download
-	sudo apt-get -y -qq install openresty-zlib-dev
-	sudo apt-get --only-upgrade -y -qq install openresty-zlib-dev
+	sudo apt-get -y -qq install ccache openresty-zlib-dev
+	sudo apt-get --only-upgrade -y -qq install ccache openresty-zlib-dev
 	rm -f *.deb *.debian.tar.xz *.dsc *.changes
 	tar xf openresty-openssl111_$(SSL111_VER).orig.tar.gz --strip-components=1 -C openresty-openssl111
 	cd openresty-openssl111 \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian $(OPTS) -j$(JOBS)
 	#for f in openresty-openssl111*.deb; do debsigs --sign=origin -K D5EDEB74 $$f || exit 1; done
 	if [ -f ./upload ]; then ./upload || exit 1; fi
 
@@ -177,13 +209,13 @@ openresty-openssl111-debug-build: openssl111-debug-build
 
 .PHONY: openssl111-debug-build
 openssl111-debug-build: | openssl111-debug-clean openssl111-debug-download
-	sudo apt-get -y -qq install openresty-zlib-dev
-	sudo apt-get -y -qq --only-upgrade install openresty-zlib-dev
+	sudo apt-get -y -qq install ccache openresty-zlib-dev
+	sudo apt-get -y -qq --only-upgrade install ccache openresty-zlib-dev
 	rm -f *.deb *.debian.tar.xz *.dsc *.changes
 	tar xf openresty-openssl111-debug_$(SSL111_VER).orig.tar.gz --strip-components=1 -C openresty-openssl111-debug
 	cd openresty-openssl111-debug \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian -sa $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian -sa $(OPTS) -j$(JOBS)
 	#for f in openresty-openssl111-debug*.deb; do debsigs --sign=origin -K D5EDEB74 $$f || exit 1; done
 	if [ -f ./upload ]; then ./upload || exit 1; fi
 
@@ -217,7 +249,7 @@ openresty-build: | openresty-clean openresty-download
 	tar xf openresty_$(OR_VER).orig.tar.gz --strip-components=1 -C openresty
 	cd openresty \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian $(OPTS) -j$(JOBS)
 	#for f in openresty*.deb; do debsigs --sign=origin -K D5EDEB74 $$f || exit 1; done
 	if [ -f ./upload ]; then ./upload || exit 1; fi
 
@@ -242,7 +274,7 @@ openresty-debug-build: | openresty-debug-clean openresty-debug-download
 	tar xf openresty-debug_$(OR_VER).orig.tar.gz --strip-components=1 -C openresty-debug
 	cd openresty-debug \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian -sa $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian -sa $(OPTS) -j$(JOBS)
 	#for f in openresty-debug*.deb; do debsigs --sign=origin -K D5EDEB74 $$f || exit 1; done
 	if [ -f ./upload ]; then ./upload || exit 1; fi
 
@@ -267,7 +299,7 @@ openresty-valgrind-build: | openresty-valgrind-clean openresty-valgrind-download
 	tar xf openresty-valgrind_$(OR_VER).orig.tar.gz --strip-components=1 -C openresty-valgrind
 	cd openresty-valgrind \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian -sa $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian -sa $(OPTS) -j$(JOBS)
 	#for f in openresty-valgrind*.deb; do debsigs --sign=origin -K D5EDEB74 $$f || exit 1; done
 	if [ -f ./upload ]; then ./upload || exit 1; fi
 
@@ -301,7 +333,7 @@ lemplate-build: | lemplate-clean lemplate-download
 	tar xf liblemplate-perl_$(LEMPLATE_VER).orig.tar.gz --strip-components=1 -C liblemplate-perl
 	cd liblemplate-perl \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian -sa $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian -sa $(OPTS) -j$(JOBS)
 	#for f in openresty-valgrind*.deb; do debsigs --sign=origin -K D5EDEB74 $$f || exit 1; done
 	if [ -f ./upload ]; then ./upload || exit 1; fi
 
@@ -323,12 +355,12 @@ test-nginx-clean:
 
 .PHONY: test-nginx-build
 test-nginx-build: | test-nginx-clean test-nginx-download
-	sudo apt-get -y -qq install libtest-base-perl libtest-longstring-perl libtext-diff-perl liblist-moreutils-perl
+	sudo apt-get -y -qq install libtest-base-perl libtest-longstring-perl libtext-diff-perl liblist-moreutils-perl libipc-run-perl libwww-perl libhttp-message-perl liburi-perl
 	rm -f *.deb *.debian.tar.xz *.dsc *.changes
 	tar xf libtest-nginx-perl_$(TEST_NGINX_VER).orig.tar.gz --strip-components=1 -C libtest-nginx-perl
 	cd libtest-nginx-perl \
 		&& tpage --define distro=$(DISTRO) debian/changelog.tt2 > debian/changelog \
-		&& debuild --no-lintian -sa $(OPTS) -j$(JOBS)
+		&& $(DEBUILD) --no-lintian -sa $(OPTS) -j$(JOBS)
 	#for f in openresty-valgrind*.deb; do debsigs --sign=origin -K D5EDEB74 $$f || exit 1; done
 	if [ -f ./upload ]; then ./upload || exit 1; fi
 
