@@ -87,8 +87,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Rebuilds the packages with debuild running 400 days in the future and checks
-  # they are identical to the original build; diffoscope explains any difference.
+  # Rebuilds the packages and checks they are identical to the original build;
+  # diffoscope explains any difference. On jammy, debuild runs 400 days in the
+  # future; the other releases' libfaketime is broken (see reproducible.sh).
   reproducible:
     name: Reproducible
     needs: packages
